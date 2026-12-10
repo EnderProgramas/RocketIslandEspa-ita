@@ -1,0 +1,8 @@
+# Rutas absolutas o relativas a la carpeta del proyecto. Usa / en Windows.
+apktool.jar=../../work/tools/apktool_3.0.3.jar
+build.tools=../../work/tools/android-37.0
+android.jar=../../work/emulator-sdk/platforms/android-36/android.jar
+signing.keystore=../Rocket-Island-Local-Mod.jks
+signing.alias=rocket-island-local
+# Opcional si ROCKET_SIGNING_PASSWORD está definido en el entorno.
+signing.passwordFile=../../work/rocket-signing.txt

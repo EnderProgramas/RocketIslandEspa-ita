@@ -1,0 +1,184 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+import javax.imageio.ImageIO
+import javax.inject.Inject
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.process.ExecOperations
+
+plugins {
+    id 'base'
+}
+
+abstract class ExternalTools {
+    @Inject abstract ExecOperations getExecOperations()
+    @Inject abstract FileSystemOperations getFileSystemOperations()
+}
+
+def external = objects.newInstance(ExternalTools)
+def windows = System.getProperty('os.name').toLowerCase(Locale.ROOT).startsWith('windows')
+def java = new File(System.getProperty('java.home'), windows ? 'bin/java.exe' : 'bin/java')
+def jdk = { String executable ->
+    new File(java.parentFile, executable + (windows ? '.exe' : ''))
+}
+def local = new Properties()
+def localFile = file('local.properties')
+if (localFile.isFile()) {
+    localFile.withReader('UTF-8') { local.load(it) }
+}
+def localPath = { String name, String fallback ->
+    file(local.getProperty(name, fallback))
+}
+def requireFile = { File path, String description ->
+    if (!path.isFile()) {
+        throw new GradleException("Falta ${description}: ${path}. Consulta README.md.")
+    }
+    path
+}
+def command = { List<Object> args ->
+    external.execOperations.exec { commandLine args.collect { it.toString() } }
+}
+def sha256 = { File path ->
+    MessageDigest.getInstance('SHA-256').digest(path.bytes).encodeHex().toString()
+}
+def baseApk = file('input/Rocket-Island-instalacion-directa.apk')
+def baseHash = '22b1bfdffdbce080ee9eaea5f1041a37bf344e321c22f32a66b25aee5687d0e0'
+def apktool = localPath('apktool.jar', '../../work/tools/apktool_3.0.3.jar')
+def buildTools = localPath('build.tools', '../../work/tools/android-37.0')
+def decoded = file('desmontado')
+def gameplay = file('gameplay.properties')
+def overrides = file('overrides/assets')
+
+tasks.register('prepararEdicion') {
+    group = 'Rocket Island'
+    description = 'Extrae el manifiesto, recursos, Smali y bibliotecas para editarlos.'
+    doLast {
+        if (new File(decoded, 'apktool.yml').isFile()) {
+            logger.lifecycle('Ya existe desmontado/. Se conservan tus ediciones.')
+            return
+        }
+        if (decoded.exists()) {
+            throw new GradleException('desmontado/ ya existe. Mueve esa carpeta para extraer una copia nueva.')
+        }
+        requireFile(baseApk, 'la APK base')
+        if (sha256(baseApk) != baseHash) {
+            throw new GradleException('La APK base debe ser la compilación de instalación directa indicada en README.md.')
+        }
+        command([java, '-jar', requireFile(apktool, 'Apktool'), 'd', baseApk, '-o', decoded])
+    }
+}
+
+def registerBuild = { String taskName, boolean fantasy ->
+tasks.register(taskName) {
+    group = 'Rocket Island'
+    description = fantasy ? 'Construye la campaña de Rocket Island Fantasy Spain en una APK.' :
+                            'Reconstruye, firma y verifica un APK instalable.'
+    dependsOn 'prepararEdicion'
+
+    doLast {
+        def island = fantasy ? providers.gradleProperty('isla').getOrElse('campana') : 'laboratorio'
+        if (fantasy && !(island in ['campana', 'puerto', 'caldera', 'hielo', 'congreso'])) {
+            throw new GradleException('Isla desconocida. Usa campana, puerto, caldera, hielo o congreso.')
+        }
+        def staging = layout.buildDirectory.dir("desmontado-${island}")
+        def raw = layout.buildDirectory.file("intermediate/${island}-unsigned.apk")
+        def aligned = layout.buildDirectory.file("intermediate/${island}-aligned.apk")
+        def cities = [puerto: 'Bilbao', caldera: 'La-Palma', hielo: 'Ordesa', congreso: 'Congreso']
+        def filename = island == 'campana' ? 'Rocket-Island-Fantasy-Spain.apk' :
+            (fantasy ? "Fantasy-Spain-Rocket-Island-${cities[island]}.apk" : 'Rocket-Island-Laboratorio.apk')
+        def signed = layout.buildDirectory.file("outputs/apk/${filename}")
+        def rules = new Properties()
+        gameplay.withReader('UTF-8') { rules.load(it) }
+        def value = rules.getProperty('action.startSeconds', '').trim()
+        if (!(value ==~ /[0-9]{1,3}/) || !(value.toInteger() in 15..300)) {
+            throw new GradleException('action.startSeconds debe ser un entero de 15 a 300.')
+        }
+        int seconds = value.toInteger()
+        def snapshot = staging.get().asFile
+        external.fileSystemOperations.sync { spec ->
+            spec.from(decoded) { source -> source.exclude('build/**', 'dist/**') }
+            spec.into(snapshot)
+        }
+
+        def engine = new File(snapshot, 'lib/armeabi-v7a/libmain.so')
+        if (seconds != 60) {
+            requireFile(engine, 'libmain.so')
+            def known = '411c6f269b545f60003829fb585b35f92e22f790913858062a5bcb0671984b10'
+            if (sha256(engine) != known) {
+                throw new GradleException('El motor ha cambiado. Revisa la ubicación del temporizador o pon action.startSeconds=60 para compilar sin este parche.')
+            }
+            byte[] content = engine.bytes
+            def arm = ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN)
+            int offset = 0xE8E58
+            if (arm.getFloat(offset) != 60.0f) {
+                throw new GradleException('No se encontró el valor original del temporizador.')
+            }
+            arm.putFloat(offset, (float) seconds)
+            engine.bytes = content
+        }
+
+        if (overrides.isDirectory()) {
+            fileTree(overrides).files.sort().each { File replacement ->
+                def relative = overrides.toPath().relativize(replacement.toPath()).toString()
+                def target = requireFile(new File(snapshot, 'assets/' + relative), "el recurso original ${relative}")
+                if (replacement.name.endsWith('.png')) {
+                    def original = ImageIO.read(target)
+                    def modified = ImageIO.read(replacement)
+                    if (original == null || modified == null ||
+                            original.width != modified.width || original.height != modified.height) {
+                        throw new GradleException("El PNG debe mantener las dimensiones originales: ${relative}")
+                    }
+                }
+                target.bytes = replacement.bytes
+            }
+        }
+        if (fantasy) {
+            command([java, '-Djava.awt.headless=true', file('fantasy/PrepareFantasy.java'),
+                     snapshot, file('fantasy'), island])
+        }
+
+        def output = signed.get().asFile
+        def unsigned = raw.get().asFile
+        def zipAligned = aligned.get().asFile
+        unsigned.parentFile.mkdirs()
+        output.parentFile.mkdirs()
+        def zipalign = requireFile(new File(buildTools, windows ? 'zipalign.exe' : 'zipalign'), 'zipalign')
+        def signer = requireFile(new File(buildTools, 'lib/apksigner.jar'), 'apksigner')
+        def keystore = requireFile(localPath('signing.keystore', '../Rocket-Island-Local-Mod.jks'), 'la clave local')
+        def password = 'env:ROCKET_SIGNING_PASSWORD'
+        if (System.getenv('ROCKET_SIGNING_PASSWORD') == null) {
+            password = 'file:' + requireFile(localPath('signing.passwordFile', '../../work/rocket-signing.txt'), 'el archivo privado de contraseña')
+        }
+        def alias = local.getProperty('signing.alias', 'rocket-island-local')
+        def signerCommand = [java, '-jar', signer]
+        command([java, '-jar', requireFile(apktool, 'Apktool'), 'b', snapshot, '-o', unsigned])
+        if (fantasy) {
+            def androidJar = requireFile(localPath('android.jar',
+                '../../work/emulator-sdk/platforms/android-36/android.jar'), 'android.jar de la plataforma 36')
+            def d8 = requireFile(new File(buildTools, 'lib/d8.jar'), 'D8')
+            def code = unsigned.parentFile.toPath().resolve("${island}-story-code").toFile()
+            def classes = new File(code, 'java')
+            def dex = new File(code, 'dex')
+            classes.mkdirs()
+            dex.mkdirs()
+            command([jdk('javac'), '--release', '8', '-encoding', 'UTF-8',
+                     '-classpath', androidJar, '-d', classes,
+                     file('fantasy/StoryActivity.java'), file('fantasy/EngineBridge.java')])
+            command([java, '-cp', d8, 'com.android.tools.r8.D8', '--min-api', '21',
+                     '--lib', androidJar, '--output', dex] + fileTree(classes).matching {
+                         include '**/*.class'
+                     }.files.sort())
+            new File(dex, 'classes2.dex').bytes = requireFile(new File(dex, 'classes.dex'), 'el DEX del prólogo').bytes
+            command([jdk('jar'), '--update', '--file', unsigned, '-C', dex, 'classes2.dex'])
+        }
+        command([zipalign, '-f', '-P', '16', '4', unsigned, zipAligned])
+        command(signerCommand + ['sign', '--ks', keystore, '--ks-key-alias', alias, '--ks-pass', password,
+                                 '--v4-signing-enabled', 'false', '--out', output, zipAligned])
+        command(signerCommand + ['verify', output])
+        logger.lifecycle("APK: ${output}")
+    }
+}
+}
+
+registerBuild('construirMod', false)
+registerBuild('construirFantasy', true)

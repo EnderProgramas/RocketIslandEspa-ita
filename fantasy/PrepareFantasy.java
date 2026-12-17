@@ -31,6 +31,83 @@ public class PrepareFantasy {
     public static void main(String[] args) throws Exception {
         Path apk = Path.of(args[0]);
         Path project = Path.of(args[1]);
+        if (args[2].equals("vapor")) {
+            var atlas=image(project.resolve("art/talleres.png"));
+            int[] edges={0,397,806,atlas.getHeight()};
+            int[] cols={0,404,824,atlas.getWidth()};
+            for(int i=0;i<9;i++){
+                int x=i%3,y=i/3;
+                var sprite=trimAlpha(atlas.getSubimage(cols[x],edges[y],cols[x+1]-cols[x],edges[y+1]-edges[y]));
+                ImageIO.write(sprite,"png",apk.resolve("pieza"+i+".png").toFile());
+            }
+            var regions=image(project.resolve("art/regiones.png"));
+            int[] horizontal={0,472,890,regions.getWidth()},vertical={0,411,811,regions.getHeight()};
+            for(int i=0;i<9;i++){
+                int x=i%3,y=i/3;
+                var sprite=trimAlpha(regions.getSubimage(horizontal[x],vertical[y],
+                        horizontal[x+1]-horizontal[x],vertical[y+1]-vertical[y]));
+                ImageIO.write(sprite,"png",apk.resolve("zona"+i+".png").toFile());
+            }
+            var crew=image(project.resolve("art/tripulacion.png"));
+            int[] bounds={0,759,1460,crew.getWidth()};
+            for(int i=0;i<3;i++){
+                var member=trimAlpha(crew.getSubimage(bounds[i],0,bounds[i+1]-bounds[i],crew.getHeight()));
+                ImageIO.write(member,"png",apk.resolve("lunar"+i+".png").toFile());
+            }
+            // Short original synthesised cues, with a soft attack and release.
+            for(int i=0;i<4;i++){
+                int length=new int[]{2000,5300,21000,10500}[i];
+                var buf=ByteBuffer.allocate(44+length*2).order(ByteOrder.LITTLE_ENDIAN);
+                buf.put("RIFF".getBytes()).putInt(36+length*2).put("WAVEfmt ".getBytes())
+                    .putInt(16).putShort((short)1).putShort((short)1).putInt(24000).putInt(48000)
+                    .putShort((short)2).putShort((short)16).put("data".getBytes()).putInt(length*2);
+                var noise=new java.util.Random(1492);
+                double low=0;
+                for(int n=0;n<length;n++){
+                    double t=n/24000.,p=(double)n/length;
+                    low=low*.89+.11*(noise.nextDouble()*2-1);
+                    double signal=switch(i){
+                        case 0 -> Math.sin(6.283*620*t);
+                        case 1 -> .65*Math.sin(6.283*440*t)+.35*Math.sin(6.283*660*t);
+                        case 2 -> .33*Math.sin(6.283*t*(160+450*p))+1.6*low;
+                        default -> .42*Math.sin(6.283*t*(135-70*p))+1.6*low;
+                    };
+                    buf.putShort((short)(13000*signal*Math.min(1,p*35)*Math.pow(1-p,i==2?1:2)));
+                }
+                Files.write(apk.resolve("sound"+i+".wav"),buf.array());
+            }
+            Path art = project.resolve("art");
+            writePortraits(project, apk, "retratos-reyes.png", "isabel", "fernando");
+            writePortraits(project, apk, "retratos-futuro.png", "pedro", "pintor", "epstein");
+            writePortraits(project, apk, "retratos-pleno.png", "vaina", null, "abascal");
+            writePortraits(project, apk, "retratos-memes.png", "musk", "feijoo");
+            for (String track : new String[]{"himno.ogg","marcha.ogg"})
+                Files.copy(project.resolve(track), apk.resolve(track), StandardCopyOption.REPLACE_EXISTING);
+            var places = image(art.resolve("paisajes.png"));
+            int w = places.getWidth()/3;
+            for (int i=0;i<3;i++)
+                ImageIO.write(trimAlpha(places.getSubimage(i*w,0,w,places.getHeight())), "png", apk.resolve(MAPS[i]+".png").toFile());
+            for (String name : new String[]{"bilbao","palma","ordesa","luna","reyes","congreso","grabado","titulo-fantasy-spain","leon","invernadero"}) {
+                var source = trimAlpha(image(art.resolve(name+".png")));
+                int limit = name.equals("leon") || name.equals("invernadero") ? 384 : 1440;
+                double ratio = Math.min(1., (double)limit / Math.max(source.getWidth(),source.getHeight()));
+                var result = new BufferedImage((int)(source.getWidth()*ratio),(int)(source.getHeight()*ratio),BufferedImage.TYPE_INT_ARGB);
+                var g = graphics(result);
+                g.drawImage(source,0,0,result.getWidth(),result.getHeight(),null);
+                g.dispose();
+                ImageIO.write(result,"png",apk.resolve(name+".png").toFile());
+                if (name.equals("leon")) {
+                    var icon = new BufferedImage(192,192,BufferedImage.TYPE_INT_ARGB);
+                    var brush = graphics(icon);
+                    brush.setColor(new Color(32,51,59));
+                    brush.fillOval(0,0,192,192);
+                    fit(brush,result,16,12,160,164,false);
+                    brush.dispose();
+                    ImageIO.write(icon,"png",Files.createDirectories(apk.getParent().resolve("res/drawable")).resolve("emblema.png").toFile());
+                }
+            }
+            return;
+        }
         if (args[2].equals("campana")) prepareCampaign(apk, project);
         else prepareIsland(apk, project, args[2], false);
     }

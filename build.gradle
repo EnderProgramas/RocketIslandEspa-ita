@@ -71,7 +71,7 @@ tasks.register('prepararEdicion') {
 def registerBuild = { String taskName, boolean fantasy ->
 tasks.register(taskName) {
     group = 'Rocket Island'
-    description = fantasy ? 'Construye la campaña de Rocket Island Fantasy Spain en una APK.' :
+    description = fantasy ? 'Construye la edición anterior con el motor ARM clásico.' :
                             'Reconstruye, firma y verifica un APK instalable.'
     dependsOn 'prepararEdicion'
 
@@ -84,7 +84,7 @@ tasks.register(taskName) {
         def raw = layout.buildDirectory.file("intermediate/${island}-unsigned.apk")
         def aligned = layout.buildDirectory.file("intermediate/${island}-aligned.apk")
         def cities = [puerto: 'Bilbao', caldera: 'La-Palma', hielo: 'Ordesa', congreso: 'Congreso']
-        def filename = island == 'campana' ? 'Rocket-Island-Fantasy-Spain.apk' :
+        def filename = island == 'campana' ? 'Rocket-Island-Clasico.apk' :
             (fantasy ? "Fantasy-Spain-Rocket-Island-${cities[island]}.apk" : 'Rocket-Island-Laboratorio.apk')
         def signed = layout.buildDirectory.file("outputs/apk/${filename}")
         def rules = new Properties()
@@ -181,4 +181,73 @@ tasks.register(taskName) {
 }
 
 registerBuild('construirMod', false)
-registerBuild('construirFantasy', true)
+registerBuild('construirClasico', true)
+
+// Standalone Fantasy edition: only project artwork and Java code enter this APK.
+def vapor = layout.buildDirectory.dir('vapor').get().asFile
+def artDir = new File(vapor,'assets')
+def androidApi = localPath('android.jar','../../work/emulator-sdk/platforms/android-36/android.jar')
+def tool = { String name -> new File(buildTools, name + (windows ? '.exe' : '')) }
+tasks.register('arteFantasy') {
+    inputs.files(fileTree('fantasy/art'),file('fantasy/PrepareFantasy.java'),file('fantasy/himno.ogg'),file('fantasy/marcha.ogg'))
+    outputs.dirs(artDir,new File(vapor,'res'))
+    doLast {
+        artDir.mkdirs()
+        command([java,'-Djava.awt.headless=true',file('fantasy/PrepareFantasy.java'),artDir,file('fantasy'),'vapor'])
+    }
+}
+
+tasks.register('construirFantasy') {
+    group = 'Rocket Island'
+    description = 'Genera la edición integrada de Fantasy Spain.'
+    dependsOn 'arteFantasy'
+    doLast {
+        def classes = new File(vapor,'classes')
+        def dex = new File(vapor,'dex')
+        external.fileSystemOperations.delete { delete classes }
+        classes.mkdirs()
+        dex.mkdirs()
+        def scripts = new File(vapor,'scripts')
+        scripts.mkdirs()
+        ['dialogos','guion','islas'].each { name ->
+            new File(scripts,name+'.properties').bytes = file("fantasy/${name}.properties").bytes
+        }
+        new File(scripts,'gameplay.properties').bytes = gameplay.bytes
+        command([jdk('javac'),'--release','8','-encoding','UTF-8','-classpath',androidApi,'-d',classes] +
+                fileTree('fantasy/vapor').matching { include '*.java' }.files.sort())
+        command([java,'-cp',new File(buildTools,'lib/d8.jar'),'com.android.tools.r8.D8','--min-api','23',
+                '--lib',androidApi,'--output',dex] + fileTree(classes).matching { include '**/*.class' }.files.sort())
+        def res = new File(vapor,'res.zip')
+        command([tool('aapt2'),'compile','--dir',new File(vapor,'res'),'-o',res])
+        def apk = new File(vapor,'base.apk')
+        command([tool('aapt2'),'link','-I',androidApi,'-o',apk,'--manifest',file('fantasy/vapor/AndroidManifest.xml'),
+                 '-A',artDir,'-A',scripts,'-0','ogg',res])
+        command([jdk('jar'),'--update','--file',apk,'-C',dex,'classes.dex'])
+        def aligned = new File(vapor,'aligned.apk')
+        command([tool('zipalign'),'-f','4',apk,aligned])
+        def output = layout.buildDirectory.file('outputs/apk/Rocket-Island-Fantasy-Spain.apk').get().asFile
+        output.parentFile.mkdirs()
+        def signer = [java,'-jar',new File(buildTools,'lib/apksigner.jar')]
+        def pass = System.getenv('ROCKET_SIGNING_PASSWORD') ? 'env:ROCKET_SIGNING_PASSWORD' :
+                'file:' + localPath('signing.passwordFile','../../work/rocket-signing.txt')
+        command(signer + ['sign','--ks',localPath('signing.keystore','../Rocket-Island-Local-Mod.jks'),
+                '--ks-key-alias',local.getProperty('signing.alias','rocket-island-local'),'--ks-pass',pass,
+                '--v4-signing-enabled','false','--out',output,aligned])
+        command(signer + ['verify',output])
+        logger.lifecycle("APK: ${output}")
+    }
+}
+
+tasks.register('probarFantasy') {
+    group = 'verification'
+    description = 'Comprueba los modos y dos recorridos distintos por capítulo.'
+    inputs.files('fantasy/vapor/Board.java','fantasy/tests/BoardTest.java','fantasy/islas.properties')
+    doLast {
+        def testPath = new File(vapor,'tests')
+        testPath.mkdirs()
+        command([jdk('javac'),'-encoding','UTF-8','-d',testPath,file('fantasy/vapor/Board.java'),
+                file('fantasy/tests/BoardTest.java')])
+        command([java,'-cp',testPath,'com.hg.rocketislandfree.fantasy.BoardTest'])
+    }
+}
+tasks.named('check') { dependsOn 'probarFantasy' }

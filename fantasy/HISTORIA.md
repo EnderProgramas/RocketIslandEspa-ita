@@ -15,7 +15,7 @@
 3. **El encargo desde el futuro.** Musk paga el viaje, el pintor diseña las portadas y Epstein cruza con los planos.
 4. **Rumbo a la Luna.** El ingeniero convence a la corte y pone en marcha los lanzamientos. La Gaceta avisa de que las vainas con equipaje deberán facturarlo.
 
-## Campaña planteada
+## Campaña
 
 | Lugar | Misión que encaja con su tablero |
 | --- | --- |
@@ -23,7 +23,7 @@
 | **Caldera de Cobre, La Palma** | Sacar los cultivos del centro antes de que las amenazas de la caldera cierren las rutas largas. |
 | **Paso de Hielo, Ordesa** | Despejar un corredor bajo entre los bancales altos para completar el último convoy. |
 
-Las tres distribuciones iniciales ya están en `islas.properties`. Los objetivos y la secuencia de campaña son diseño para una fase posterior. Para los retos, el criterio será que haya al menos dos rutas viables con las reglas originales antes de fijar tiempos y metas.
+Las distribuciones se definen en `islas.properties`. Las medallas recompensan la conservación de la ruta de Bilbao, el lanzamiento desde el centro de la caldera y la elevación del corredor de Ordesa. La prueba `probarFantasy` exige dos soluciones distintas con oro para cada mapa.
 
 ## El futuro y el Hemiciclo de Vapor
 
@@ -35,4 +35,4 @@ En la escena del pleno, Feijóo aparece como **Anotop At**, con cadenas y micró
 
 La votación se celebra sobre una cámara invadida por raíces. Los escaños hexagonales conservan las reglas habituales. En estado bajo se ven registros del suelo. Al ascender aparecen asientos y mesas de control. Las plataformas listas para cargar se convierten en cohetes león, inspirados en Daoíz y Velarde. El fondo es una cámara seca con tarima, escaños granate, primera bancada azul, dosel y estatuas de Isabel y Fernando. El capítulo debe culminar al enviar el último cultivo a la cuarentena lunar.
 
-El mapa del Congreso existe como compilación independiente y se puede probar directamente. El paso automático de 1492 a la sesión de 2026 requiere guardar el cumplimiento de las tres misiones, presentar el portal en el selector y separar los récords de campaña. [Patrimonio del Congreso](https://www.congreso.es/ca/notas-de-prensa?_notasprensa_mvcPath=detalle&_notasprensa_notaId=1112&p_p_mode=view&p_p_state=normal)
+Al cerrar el tercer foco, el parte de Ordesa abre el portal a 2026. El último convoy desembarca en el mar de la Serenidad. Un jardinero y un autómata reciben las cajas de judías. Las cifras de los cuatro distritos se conservan por separado para campaña y juego libre. [Patrimonio del Congreso](https://www.congreso.es/ca/notas-de-prensa?_notasprensa_mvcPath=detalle&_notasprensa_notaId=1112&p_p_mode=view&p_p_state=normal)
